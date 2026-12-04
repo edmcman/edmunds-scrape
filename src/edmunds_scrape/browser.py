@@ -1,5 +1,6 @@
 import logging
 import random
+import tempfile
 import time
 import urllib.parse
 from collections.abc import Callable
@@ -67,10 +68,12 @@ class Session:
         self.cursor = 0
         self.traffic: list[Captured] = []
         log.info("Launching browser")
+        # A fresh profile per run: once Akamai flags a profile's cookies, it stays blocked
+        self.tmp_profile = None if config.profile_dir else tempfile.TemporaryDirectory(prefix="edmunds-profile-")
         self.pw = sync_playwright().start()
-        # A persistent, headed, unmodified browser is what keeps Akamai's bot detection happy
+        # A persistent-context, headed, unmodified browser is what keeps Akamai's bot detection happy
         self.ctx = self.pw.chromium.launch_persistent_context(
-            config.profile_dir, headless=config.headless, no_viewport=True, executable_path=config.chrome_binary,
+            config.profile_dir or self.tmp_profile.name, headless=config.headless, no_viewport=True, executable_path=config.chrome_binary,
             locale="en-US", timezone_id="America/New_York")
         self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
         self.page.on("response", self._record)
@@ -87,6 +90,8 @@ class Session:
     def __exit__(self, *_):
         self.ctx.close()
         self.pw.stop()
+        if self.tmp_profile:
+            self.tmp_profile.cleanup()
 
     def _record(self, r: Response):
         if "edmunds.com" not in r.url:
@@ -114,7 +119,7 @@ class Session:
     def settle(self):
         if "Access Denied" in self.page.title():
             self.screenshot("blocked")
-            raise Blocked("Edmunds returned Access Denied; wait a few hours, or delete the browser profile")
+            raise Blocked("Edmunds returned Access Denied; try again later")
         self.pause(3)
         for _ in range(random.randint(2, 4)):
             self.page.mouse.wheel(0, random.randint(250, 600))

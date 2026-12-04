@@ -35,7 +35,7 @@ class Config:
     debug: bool = False
     headless: bool = True
     chrome_binary: str | None = None
-    profile_dir: Path = Path("out/.profile")
+    profile_dir: Path | None = None
 
     def accepts(self, sel: Selection) -> bool:
         return sel.model not in self.exclude_models and (sel.year is None or int(sel.year) >= self.min_year)

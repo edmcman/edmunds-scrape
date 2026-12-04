@@ -15,7 +15,7 @@ Leasehackr formula (`msrp / monthly_with_tax / 12`). `notebook/` is the Colab fr
 - `scrape.py` — recursive `walk` over dropdowns, per-make checkpoints
 - `export.py` — `all_data.json`, `flat_data.json`, `flat_deals.csv`, `good_deals.csv`
 
-Output goes to `out/<Month-Year>/`. Per-make `<make>.json` files are checkpoints: existing ones are reused,
+Output goes to `out/<Month-Year>/`. Per-make `<make>.json` files (`<make>_<model>....json` for restricted runs) are checkpoints: existing ones are reused,
 so delete them to re-scrape. While a make is in progress, `<make>.partial.json` records finished models so a
 crashed or blocked run resumes where it left off. Output JSON keys match the original notebook's.
 
@@ -23,12 +23,13 @@ crashed or blocked run resumes where it left off. Output JSON keys match the ori
 - Edmunds is behind Akamai bot protection, which 403s selenium/chromedriver and any MITM proxy (selenium-wire).
   patchright (a stealth Playwright fork) with an unmodified, headed Chromium gets through. Don't spoof the UA,
   inject navigator patches or add unusual launch flags; inconsistencies are what get flagged.
-- Run headed under `xvfb-run -a`. The browser profile persists in `out/.profile` so Akamai cookies carry over.
+- Run headed under `xvfb-run -a`. Each run uses a fresh temporary browser profile: a persisted profile whose
+  cookies Akamai has flagged stays blocked even after the IP is fine (`--profile` reuses one deliberately).
 - The CLI uses `chromium-browser`/`chromium` from PATH; otherwise run `uv run patchright install chromium`.
 - Edmunds' lease tax omits state lease taxes (e.g. PA's 3% on top of 6% sales tax); pass `--tax-rate 0.09` in PA.
 - Switching styles fires several `leasepayment` requests mixing the old and new style's values. `capture` only
   accepts responses whose `styleId` matches, waits for them to go quiet, and checks the price against the page.
 - On Edmunds' Access Denied page the CLI stops immediately (exit 2) instead of retrying, since more requests
-  prolong the block. Blocks are usually temporary; deleting `out/.profile` may also help.
+  prolong the block. Blocks are usually temporary.
 - Lease cash and money factor vary by term: `lease.offers` picks the best unconditional rate program per term
   from the incentives response; the page's single cash amount is only the max across terms.

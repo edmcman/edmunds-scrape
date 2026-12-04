@@ -32,7 +32,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--out", type=Path, default=Path("out"), help="output root; a Month-Year subdirectory is used")
     p.add_argument("--chrome-binary", default=first_on_path("chromium-browser", "chromium"),
                    help="defaults to a system chromium, else patchright's bundled one")
-    p.add_argument("--profile", type=Path, help="browser profile directory (default: <out>/.profile)")
+    p.add_argument("--profile", type=Path, help="reuse this browser profile directory (default: a fresh temporary one per run)")
     p.add_argument("--headed", action="store_true", help="show the browser window (run under xvfb-run -a if there is no display)")
     p.add_argument("--debug", action="store_true", help="save screenshots and log debug output to the console")
     return p.parse_args()
@@ -68,7 +68,7 @@ def main():
         debug=args.debug,
         headless=not args.headed,
         chrome_binary=args.chrome_binary,
-        profile_dir=args.profile or args.out / ".profile",
+        profile_dir=args.profile,
     )
     with logging_redirect_tqdm():
         try:

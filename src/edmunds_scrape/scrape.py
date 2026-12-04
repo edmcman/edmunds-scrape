@@ -1,6 +1,7 @@
 import json
 import logging
 import random
+import re
 from collections.abc import Callable
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -71,13 +72,15 @@ def scrape(config: Config) -> dict:
         random.shuffle(makes)
         for make in (bar := tqdm(makes)):
             bar.set_description(f"make={make}")
-            checkpoint = config.out_dir / f"{make}.json"
+            start = replace(config.start, make=make)
+            # A restricted run (--model etc.) must not masquerade as the whole make's checkpoint
+            checkpoint = config.out_dir / (re.sub(r"[^\w.-]+", "_", start.key.replace(", ", "_")) + ".json")
             if not checkpoint.exists():
                 if budget <= 0:
                     continue
                 budget -= 1
                 partial = checkpoint.with_suffix(".partial.json")
-                checkpoint.write_text(json.dumps(scrape_make(session, config, replace(config.start, make=make), partial)))
+                checkpoint.write_text(json.dumps(scrape_make(session, config, start, partial)))
                 partial.unlink(missing_ok=True)
             results |= json.loads(checkpoint.read_text())
     if budget <= 0:
