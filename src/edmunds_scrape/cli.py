@@ -18,13 +18,16 @@ def first_on_path(*names: str) -> str | None:
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__ or "Scrape Edmunds lease deals")
-    for field in ("make", "model", "year", "style"):
+    p.add_argument("--make", dest="makes", action="append", default=[], help="restrict to this make; repeatable")
+    for field in ("model", "year", "style"):
         p.add_argument(f"--{field}", help=f"restrict to this {field} (Edmunds option value)")
     p.add_argument("--miles", type=int, default=10000)
     p.add_argument("--months", type=int, default=36)
     p.add_argument("--zip", dest="zip_code", default="17545")
     p.add_argument("--tax-rate", type=float,
                    help="override Edmunds' lease tax rate, which omits e.g. PA's 3%% lease tax (so use 0.09 there)")
+    p.add_argument("--pause", type=float, default=7, help="mean seconds to pause after each click; raise to go slower")
+    p.add_argument("--ev-only", action="store_true", help="only scrape battery-electric models and styles")
     p.add_argument("--make-limit", type=int, default=12, help="max makes to scrape this run")
     p.add_argument("--min-year", type=int, default=2023)
     p.add_argument("--exclude-model", action="append", default=["Sprinter"])
@@ -55,7 +58,10 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     setup_logging(out_dir / "debug.log", args.debug)
     config = Config(
-        start=Selection(args.make, args.model, args.year, args.style),
+        start=Selection(None, args.model, args.year, args.style),
+        makes=tuple(args.makes),
+        pause=args.pause,
+        ev_only=args.ev_only,
         out_dir=out_dir,
         miles=args.miles,
         months=args.months,

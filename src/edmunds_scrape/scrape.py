@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 
 def walk(session: Session, config: Config, sel: Selection, visit: Callable[[Selection], None],
          skip: Callable[[Selection], bool], finished: Callable[[Selection], None]):
-    if skip(sel) or not config.accepts(sel) or (options := session.goto(sel)) is None:
+    if not config.accepts(sel) or (options := session.goto(sel)) is None or skip(sel):
         return
     if (field := sel.next_unset()) is None:
         visit(sel)
@@ -58,7 +58,15 @@ def scrape_make(session: Session, config: Config, start: Selection, partial: Pat
         (log.warning if best["leasehackr"] > 6 else log.info)(f"Best leasehackr score {best['leasehackr']:.2f} for {sel.key}")
         results[sel.key] = summary | {"d": asdict(sel)}
 
-    walk(session, config, start, visit, lambda sel: is_model(sel) and sel.model in state["models"], finished)
+    def skip(sel: Selection) -> bool:
+        if is_model(sel) and sel.model in state["models"]:
+            return True
+        if config.ev_only and not session.electric(sel):
+            log.debug(f"Skipping non-electric {sel.key}")
+            return True
+        return False
+
+    walk(session, config, start, visit, skip, finished)
     return results
 
 
@@ -68,13 +76,14 @@ def scrape(config: Config) -> dict:
     budget = config.make_limit
     with Session(config) as session:
         session.setup()
-        makes = [config.start.make] if config.start.make else session.options("make")
+        makes = list(config.makes) or session.options("make")
         random.shuffle(makes)
         for make in (bar := tqdm(makes)):
             bar.set_description(f"make={make}")
             start = replace(config.start, make=make)
             # A restricted run (--model etc.) must not masquerade as the whole make's checkpoint
-            checkpoint = config.out_dir / (re.sub(r"[^\w.-]+", "_", start.key.replace(", ", "_")) + ".json")
+            name = re.sub(r"[^\w.-]+", "_", start.key.replace(", ", "_")) + ("_ev" if config.ev_only else "")
+            checkpoint = config.out_dir / f"{name}.json"
             if not checkpoint.exists():
                 if budget <= 0:
                     continue

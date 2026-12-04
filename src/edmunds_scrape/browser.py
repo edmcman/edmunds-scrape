@@ -1,5 +1,6 @@
 import logging
 import random
+import re
 import tempfile
 import time
 import urllib.parse
@@ -21,6 +22,20 @@ MANDATORY_TARGETS = ("leasepayment",)
 # Switching styles fires several leasepayment requests mixing old and new values; only the last is consistent
 QUIET_SECONDS = 3
 SELECT_APIS = {"make": "/makes/", "model": "/submodels/", "year": "/years", "style": "/styles/"}
+YEARS_API = re.compile(r"/years/?(\?|$)")
+
+
+def electric_model(years: dict) -> bool:
+    """Whether any year of the model in a years-API response is in Edmunds' Electric category."""
+    return any("electric" in y.get("edmundsTypeCategories", {})
+               for sub in years.get("results", {}).values() for y in sub.get("years", {}).values())
+
+
+def electric_style(styles: dict, slug: str) -> bool:
+    """Whether the style is a battery EV: its engine code is "(electric ...)", unlike "(... gas/electric ...)" hybrids.
+    A style missing from the response is kept rather than silently dropped."""
+    name = next((s["name"] for s in styles.get("results", []) if s.get("slug") == slug), None)
+    return name is None or "(electric" in name
 
 
 class Blocked(Exception):
@@ -98,16 +113,29 @@ class Session:
             return
         target = json_target(r.url)
         body = None
-        if target and "application/json" in r.headers.get("content-type", ""):
+        if (target or any(a in r.url for a in SELECT_APIS.values())) and "application/json" in r.headers.get("content-type", ""):
             try:
                 body = r.json()
             except Exception as e:
                 log.debug(f"Could not read body of {r.url}: {e}")
         self.traffic.append(Captured(r.url, r.status, target, body, lowercase_query(r.url), time.monotonic()))
 
-    def pause(self, mean: float = 7):
+    def _latest(self, matches: Callable[[str], bool]) -> dict:
+        return next((r.body for r in reversed(self.traffic) if r.body is not None and matches(r.url)), {})
+
+    def electric(self, sel: Selection) -> bool:
+        """After `goto(sel)`: whether Edmunds classes the selected model, or the selected style, as electric."""
+        match sel.next_unset():
+            case "year":
+                return electric_model(self._latest(YEARS_API.search))
+            case None:
+                return electric_style(self._latest(lambda url: SELECT_APIS["style"] in url), sel.style)
+            case _:
+                return True
+
+    def pause(self, mean: float | None = None):
         # wait_for_timeout, unlike time.sleep, keeps dispatching response events
-        self.page.wait_for_timeout(random.expovariate(1 / mean) * 1000)
+        self.page.wait_for_timeout(random.expovariate(1 / (mean or self.config.pause)) * 1000)
 
     def wait_until(self, pred: Callable[[], bool], timeout: float = 10):
         deadline = time.monotonic() + timeout

@@ -15,7 +15,7 @@ Leasehackr formula (`msrp / monthly_with_tax / 12`). `notebook/` is the Colab fr
 - `scrape.py` — recursive `walk` over dropdowns, per-make checkpoints
 - `export.py` — `all_data.json`, `flat_data.json`, `flat_deals.csv`, `good_deals.csv`
 
-Output goes to `out/<Month-Year>/`. Per-make `<make>.json` files (`<make>_<model>....json` for restricted runs) are checkpoints: existing ones are reused,
+Output goes to `out/<Month-Year>/`. Per-make `<make>.json` files (`<make>_<model>....json` for restricted runs, `_ev` suffix with `--ev-only`) are checkpoints: existing ones are reused,
 so delete them to re-scrape. While a make is in progress, `<make>.partial.json` records finished models so a
 crashed or blocked run resumes where it left off. Output JSON keys match the original notebook's.
 

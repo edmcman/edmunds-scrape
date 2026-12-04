@@ -29,6 +29,9 @@ class Config:
     zip_code: str = "17545"
     tax_rate: float | None = None
     make_limit: int = 12
+    makes: tuple[str, ...] = ()
+    pause: float = 7
+    ev_only: bool = False
     min_year: int = 2023
     exclude_models: frozenset[str] = frozenset({"Sprinter"})
     good_threshold: float = 7.0

@@ -16,6 +16,9 @@ class FakeSession:
             raise RuntimeError("blocked")
         return list(TREE[f]) if (f := sel.next_unset()) else []
 
+    def electric(self, sel):
+        return sel.model != "Kona"
+
     def capture(self, sel):
         self.visited.append(sel.model)
         return None
@@ -37,3 +40,10 @@ def test_scrape_make_resumes_after_crash(tmp_path):
         scrape_make(session, config, start, partial)
         assert sorted(session.visited) == sorted(set(TREE["model"]) - set(done))
         assert sorted(json.loads(partial.read_text())["models"]) == TREE["model"]
+
+
+def test_ev_only_skips_non_electric_models(tmp_path):
+    session = FakeSession()
+    scrape_make(session, Config(start=Selection(), out_dir=tmp_path, ev_only=True), Selection("hyundai"),
+                tmp_path / "p.json")
+    assert session.visited == ["Elantra"]
