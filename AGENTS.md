@@ -2,7 +2,7 @@
 
 Scrapes the Edmunds lease calculator (https://www.edmunds.com/calculators/car-lease.html) with patchright,
 walking make → model → year → style, capturing Edmunds' JSON XHRs, and scoring every lease term with the
-Leasehackr formula (`msrp / monthly_with_tax / 12`). Ported from the Colab notebook in `notebook/` (reference only).
+Leasehackr formula (`msrp / monthly_with_tax / 12`). `notebook/` is the Colab front end: it installs this package from GitHub and runs the CLI under xvfb.
 
 ## Commands
 - `uv run pytest` — unit tests (lease math only; the browser code is untested without a live site)
