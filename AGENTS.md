@@ -1,0 +1,26 @@
+# edmunds-scrape
+
+Scrapes the Edmunds lease calculator (https://www.edmunds.com/calculators/car-lease.html) with patchright,
+walking make → model → year → style, capturing Edmunds' JSON XHRs, and scoring every lease term with the
+Leasehackr formula (`msrp / monthly_with_tax / 12`). Ported from the Colab notebook in `notebook/` (reference only).
+
+## Commands
+- `uv run pytest` — unit tests (lease math only; the browser code is untested without a live site)
+- `xvfb-run -a uv run edmunds-scrape --make hyundai --make-limit 1 --headed --debug` — live run
+
+## Layout (`src/edmunds_scrape/`)
+- `config.py` — `Selection` (make/model/year/style) and `Config` (CLI options, `accepts` filter)
+- `browser.py` — `Session`: browser, page setup, dropdowns, cursor over captured responses, retries
+- `lease.py` — pure lease math and `summarize` of captured JSON
+- `scrape.py` — recursive `walk` over dropdowns, per-make checkpoints
+- `export.py` — `all_data.json`, `flat_data.json`, `flat_deals.csv`, `good_deals.csv`
+
+Output goes to `out/<Month-Year>/`. Per-make `<make>.json` files are checkpoints: existing ones are reused,
+so delete them to re-scrape. Output JSON keys match the original notebook's.
+
+## Environment
+- Edmunds is behind Akamai bot protection, which 403s selenium/chromedriver and any MITM proxy (selenium-wire).
+  patchright (a stealth Playwright fork) with an unmodified, headed Chromium gets through. Don't spoof the UA,
+  inject navigator patches or add unusual launch flags; inconsistencies are what get flagged.
+- Run headed under `xvfb-run -a`. The browser profile persists in `out/.profile` so Akamai cookies carry over.
+- The CLI uses `chromium-browser`/`chromium` from PATH; otherwise run `uv run patchright install chromium`.

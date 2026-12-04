@@ -1,0 +1,226 @@
+import logging
+import random
+import time
+import urllib.parse
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from patchright.sync_api import Response, sync_playwright
+from patchright.sync_api import TimeoutError as PlaywrightTimeout
+
+from .config import Config, Selection
+
+log = logging.getLogger(__name__)
+
+CALCULATOR_URL = "https://www.edmunds.com/calculators/car-lease.html"
+JSON_TARGETS = ("calculate", "corepercent", "lease-terms", "incentives?", "leasepayment")
+NEGATIVE_TARGETS = ("lease-terms", "incentives?")
+# leasepayment is the only response we can't do without
+MANDATORY_TARGETS = ("leasepayment",)
+SELECT_APIS = {"make": "/makes/", "model": "/submodels/", "year": "/years", "style": "/styles/"}
+
+
+def retry[T](fn: Callable[[], T], attempts: int, on: type[Exception], recover: Callable[[Exception], None],
+             give_up: Callable[[Exception], T]) -> T:
+    for i in range(attempts):
+        try:
+            return fn()
+        except on as e:
+            if i == attempts - 1:
+                return give_up(e)
+            recover(e)
+
+
+@dataclass(frozen=True)
+class Captured:
+    url: str
+    status: int
+    target: str | None
+    body: dict | None
+
+
+def json_target(url: str) -> str | None:
+    return next((t for t in JSON_TARGETS if t in url), None)
+
+
+class Session:
+    """A browser on the Edmunds lease calculator plus a cursor into the captured network responses."""
+
+    def __init__(self, config: Config):
+        self.config = config
+        self.cursor = 0
+        self.traffic: list[Captured] = []
+        log.info("Launching browser")
+        self.pw = sync_playwright().start()
+        # A persistent, headed, unmodified browser is what keeps Akamai's bot detection happy
+        self.ctx = self.pw.chromium.launch_persistent_context(
+            config.profile_dir, headless=config.headless, no_viewport=True, executable_path=config.chrome_binary,
+            locale="en-US", timezone_id="America/New_York")
+        self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
+        self.page.on("response", self._record)
+        self.page.goto(CALCULATOR_URL)
+        self.settle()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.ctx.close()
+        self.pw.stop()
+
+    def _record(self, r: Response):
+        if "edmunds.com" not in r.url:
+            return
+        target = json_target(r.url)
+        body = None
+        if target and "application/json" in r.headers.get("content-type", ""):
+            try:
+                body = r.json()
+            except Exception as e:
+                log.debug(f"Could not read body of {r.url}: {e}")
+        self.traffic.append(Captured(r.url, r.status, target, body))
+
+    def pause(self, mean: float = 7):
+        # wait_for_timeout, unlike time.sleep, keeps dispatching response events
+        self.page.wait_for_timeout(random.expovariate(1 / mean) * 1000)
+
+    def wait_until(self, pred: Callable[[], bool], timeout: float = 10):
+        deadline = time.monotonic() + timeout
+        while not pred():
+            if time.monotonic() > deadline:
+                raise PlaywrightTimeout(f"Timed out after {timeout}s")
+            self.page.wait_for_timeout(250)
+
+    def settle(self):
+        self.pause(3)
+        for _ in range(random.randint(2, 4)):
+            self.page.mouse.wheel(0, random.randint(250, 600))
+            self.pause(1)
+        self.page.evaluate("window.scrollTo(0, 0)")
+
+    def screenshot(self, name: str):
+        if self.config.debug:
+            self.page.screenshot(path=self.config.out_dir / f"{name}.png", full_page=True)
+
+    def _click(self, selector: str):
+        self.page.locator(selector).first.click()
+        self.pause()
+
+    def setup(self):
+        self.screenshot("setup")
+        for label in (self.config.miles, self.config.months):
+            self._click(f'xpath=//span[text()="{label}"]')
+        self._click('div[data-tracking-id="provide_zip_code"] button')
+        self.page.locator('input[aria-label="Enter zip code"]').first.fill(self.config.zip_code)
+        self._click("xpath=//button[text()='Update']")
+
+    def reload(self, sel: Selection | None = None):
+        self.page.reload()
+        self.settle()
+        self.screenshot("reload")
+        self.setup()
+        if sel is not None:
+            self.goto(sel)
+
+    def number(self, input_id: str) -> float:
+        return float(self.page.locator(f"input#{input_id}").input_value())
+
+    def _dropdown(self, field: str):
+        return self.page.locator(f'select[name="select-{field}"]')
+
+    def _values(self, field: str) -> list[str]:
+        return self._dropdown(field).locator("option").evaluate_all("os => os.map(o => o.value)")
+
+    def options(self, field: str) -> list[str]:
+        dropdown = self._dropdown(field)
+        dropdown.wait_for(state="visible", timeout=10_000)
+        self.wait_until(dropdown.is_enabled)
+        values = self._values(field)
+        log.debug(f"Options for {field}: {values}")
+        if len(values) <= 1:
+            log.warning(f"No options for {field}; probably none exist, but we could be stuck")
+            self.screenshot("nooptions")
+            return []
+        return [v for v in values if v]
+
+    def select(self, field: str, value: str) -> bool:
+        dropdown = self._dropdown(field)
+        if dropdown.input_value() == value:
+            return True
+        values = self._values(field)
+        if len(values) > 1 and value not in values:
+            log.warning(f"{field}={value} is not one of {values}")
+            return False
+        dropdown.select_option(value)
+        self.pause()
+        return True
+
+    def goto(self, sel: Selection) -> list[str] | None:
+        """Select `sel` in the dropdowns. Returns the options for the next unset field, or None if `sel` is unreachable."""
+        field = "make"
+
+        def attempt():
+            nonlocal field
+            for field, value in sel.items():
+                if value is None:
+                    return self.options(field)
+                if not self.select(field, value):
+                    return None
+            return []
+
+        def recover(_):
+            log.warning(f"Timeout selecting {field} for {sel}")
+            self.screenshot("timeout")
+            self.reload()
+
+        def give_up(e):
+            if self._hit(SELECT_APIS[field]):
+                log.warning(f"Skipping {sel}; the {field} API responded, so it's probably a website bug")
+                return None
+            raise e
+
+        return retry(attempt, 10, PlaywrightTimeout, recover, give_up)
+
+    def _fresh(self):
+        return self.traffic[self.cursor:]
+
+    def _hit(self, target: str, failed: bool = False) -> bool:
+        return any(target in r.url and (not failed or r.status >= 400) for r in self._fresh())
+
+    def received(self) -> bool:
+        return all(self._hit(t) for t in MANDATORY_TARGETS)
+
+    def rejected(self) -> bool:
+        return any(self._hit(t, failed=True) for t in NEGATIVE_TARGETS)
+
+    def drain_json(self) -> dict:
+        found = {}
+        for r in self._fresh():
+            if r.body is None:
+                continue
+            msrp = urllib.parse.parse_qs(urllib.parse.urlparse(r.url).query)["msrp"][0] if r.target == "leasepayment" else None
+            found[r.target] = r.body | {"msrp": msrp} if msrp else r.body
+        self.cursor = len(self.traffic)
+        return found
+
+    def capture(self, sel: Selection) -> dict | None:
+        """Wait for the lease responses for the currently selected style. None if Edmunds rejects it."""
+
+        def attempt():
+            self.screenshot("capture")
+            self.wait_until(self.received)
+            return True
+
+        def recover(_):
+            log.debug(f"Timed out waiting for lease responses for {sel}; reloading")
+            self.page.wait_for_timeout(5000)
+            self.drain_json()
+            self.reload(sel)
+
+        def give_up(e):
+            if self.rejected():
+                log.warning(f"Edmunds returned an error for {sel}, probably a site bug")
+                return False
+            raise e
+
+        return self.drain_json() if retry(attempt, 5, Exception, recover, give_up) else None

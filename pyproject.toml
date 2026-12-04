@@ -1,0 +1,20 @@
+[project]
+name = "edmunds-scrape"
+version = "0.1.0"
+description = "Scrape Edmunds lease calculator data and score deals with the Leasehackr formula"
+requires-python = ">=3.12"
+dependencies = [
+    "patchright>=1.50",
+    "pandas>=2.2",
+    "tqdm>=4.66",
+]
+
+[project.scripts]
+edmunds-scrape = "edmunds_scrape.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
