@@ -16,7 +16,8 @@ Leasehackr formula (`msrp / monthly_with_tax / 12`). `notebook/` is the Colab fr
 - `export.py` — `all_data.json`, `flat_data.json`, `flat_deals.csv`, `good_deals.csv`
 
 Output goes to `out/<Month-Year>/`. Per-make `<make>.json` files are checkpoints: existing ones are reused,
-so delete them to re-scrape. Output JSON keys match the original notebook's.
+so delete them to re-scrape. While a make is in progress, `<make>.partial.json` records finished models so a
+crashed or blocked run resumes where it left off. Output JSON keys match the original notebook's.
 
 ## Environment
 - Edmunds is behind Akamai bot protection, which 403s selenium/chromedriver and any MITM proxy (selenium-wire).
@@ -27,3 +28,7 @@ so delete them to re-scrape. Output JSON keys match the original notebook's.
 - Edmunds' lease tax omits state lease taxes (e.g. PA's 3% on top of 6% sales tax); pass `--tax-rate 0.09` in PA.
 - Switching styles fires several `leasepayment` requests mixing the old and new style's values. `capture` only
   accepts responses whose `styleId` matches, waits for them to go quiet, and checks the price against the page.
+- On Edmunds' Access Denied page the CLI stops immediately (exit 2) instead of retrying, since more requests
+  prolong the block. Blocks are usually temporary; deleting `out/.profile` may also help.
+- Lease cash and money factor vary by term: `lease.offers` picks the best unconditional rate program per term
+  from the incentives response; the page's single cash amount is only the max across terms.

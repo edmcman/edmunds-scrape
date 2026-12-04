@@ -22,13 +22,17 @@ QUIET_SECONDS = 3
 SELECT_APIS = {"make": "/makes/", "model": "/submodels/", "year": "/years", "style": "/styles/"}
 
 
+class Blocked(Exception):
+    """Edmunds' bot protection served its Access Denied page; retrying only makes it worse."""
+
+
 def retry[T](fn: Callable[[], T], attempts: int, on: type[Exception], recover: Callable[[Exception], None],
              give_up: Callable[[Exception], T]) -> T:
     for i in range(attempts):
         try:
             return fn()
         except on as e:
-            if i == attempts - 1:
+            if isinstance(e, Blocked) or i == attempts - 1:
                 return give_up(e)
             recover(e)
 
@@ -70,8 +74,12 @@ class Session:
             locale="en-US", timezone_id="America/New_York")
         self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
         self.page.on("response", self._record)
-        self.page.goto(CALCULATOR_URL)
-        self.settle()
+        try:
+            self.page.goto(CALCULATOR_URL)
+            self.settle()
+        except BaseException:
+            self.__exit__()
+            raise
 
     def __enter__(self):
         return self
@@ -104,6 +112,9 @@ class Session:
             self.page.wait_for_timeout(250)
 
     def settle(self):
+        if "Access Denied" in self.page.title():
+            self.screenshot("blocked")
+            raise Blocked("Edmunds returned Access Denied; wait a few hours, or delete the browser profile")
         self.pause(3)
         for _ in range(random.randint(2, 4)):
             self.page.mouse.wheel(0, random.randint(250, 600))
@@ -226,8 +237,8 @@ class Session:
                 raise PlaywrightTimeout(f"leasepayment price {price} doesn't match the page's sales price")
             return True
 
-        def recover(_):
-            log.debug(f"Timed out waiting for lease responses for {sel}; reloading")
+        def recover(e):
+            log.debug(f"No usable lease responses for {sel} ({e}); reloading")
             self.page.wait_for_timeout(5000)
             self.drain_json()
             self.reload(sel)

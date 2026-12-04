@@ -6,6 +6,7 @@ from pathlib import Path
 
 from tqdm.contrib.logging import logging_redirect_tqdm
 
+from .browser import Blocked
 from .config import Config, Selection
 from .export import export
 from .scrape import scrape
@@ -70,4 +71,9 @@ def main():
         profile_dir=args.profile or args.out / ".profile",
     )
     with logging_redirect_tqdm():
-        export(scrape(config), out_dir, config.good_threshold)
+        try:
+            results = scrape(config)
+        except Blocked as e:
+            logging.getLogger(__name__).error(f"{e}. Finished models are saved in {out_dir}/*.partial.json")
+            raise SystemExit(2)
+    export(results, out_dir, config.good_threshold)

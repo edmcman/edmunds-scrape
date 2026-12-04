@@ -2,7 +2,7 @@
 
 import logging
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 log = logging.getLogger(__name__)
 
@@ -16,6 +16,38 @@ class Deal:
     gov_fees: float
     tax_rate: float
     miles: int
+
+
+@dataclass(frozen=True)
+class Offer:
+    program: str
+    cash: float
+    mf: float | None
+
+
+def covering(incentive: dict, months: int) -> dict | None:
+    return next((r for r in incentive.get("incentiveTermRange", []) if r["startTerm"] <= months <= r["endTerm"]), None)
+
+
+def offers(incentives: list[dict], months: int) -> list[Offer]:
+    """One offer per rate program for `months`, plus whatever bonus cash it combines with.
+    Conditional programs (college grad, military, loyalty, ...) are ignored."""
+    usable = [(i, r) for i in incentives if not i.get("conditionCategory") and (r := covering(i, months))]
+    rates = [(i, r) for i, r in usable if "moneyFactor" in r]
+    bonuses = [(i, r) for i, r in usable if "moneyFactor" not in r]
+
+    def cash(i, r):
+        return i.get("cash", 0) + r.get("customerCash", 0)
+
+    def exclusive(a, b):
+        return b["incentiveId"] in a.get("mutuallyExclusiveIncentiveIds", []) or \
+            a["incentiveId"] in b.get("mutuallyExclusiveIncentiveIds", [])
+
+    def bonus(rate=None):
+        return sum(cash(b, r) for b, r in bonuses if rate is None or not exclusive(rate, b))
+
+    return [Offer(i["programName"], cash(i, r) + bonus(i), r["moneyFactor"]) for i, r in rates] or \
+        [Offer("bonus cash only", bonus(), None)]
 
 
 def leasehackr_url(deal: Deal, months: int, rv: float, mf: float, acq_fee: float, memo: str) -> str:
@@ -80,11 +112,21 @@ def summarize(responses: dict, selling_price: float, incentives: float, make: st
         tax_rate=lp["taxes"]["combinedSalesTax"] / lp["totalLeaseCost"] if tax_rate is None else tax_rate,
         miles=term_miles,
     )
+    # Cash and money factor vary by term; the page's single incentive amount is just the largest cash on offer
+    incentive_list = (responses.get("incentives?") or {}).get("incentives")
+    if incentive_list is None:
+        log.warning(f"No incentives response for {memo}; applying the page's incentives to every term")
+
+    def best(p: dict) -> dict:
+        months = p["termInMonths"]
+        options = offers(incentive_list, months) if incentive_list is not None else [Offer("page", incentives, None)]
+        return max((term(replace(deal, incentives=o.cash), months, p["residualValue"],
+                         p["moneyFactor"] if o.mf is None else o.mf, p["acquisitionFee"], memo)
+                    | {"incentives": o.cash, "program": o.program} for o in options),
+                   key=lambda t: t["leasehackr"])
+
     return {
-        "allterms": {
-            p["termInMonths"]: term(deal, p["termInMonths"], p["residualValue"], p["moneyFactor"], p["acquisitionFee"], memo)
-            for p in params
-        },
+        "allterms": {p["termInMonths"]: best(p) for p in params},
         "sellingprice": selling_price,
         "monthlytaxpercent": deal.tax_rate,
         "invoice": invoice,
