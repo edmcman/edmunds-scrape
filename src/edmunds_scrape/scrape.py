@@ -32,7 +32,7 @@ def scrape_make(session: Session, config: Config, start: Selection) -> dict:
             return
         try:
             summary = summarize(responses, session.number("salesPrice"), session.number("cashIncentives"),
-                                sel.make, config.miles, sel.key)
+                                sel.make, config.miles, config.tax_rate, sel.key)
         except Exception:
             log.exception(f"Failed to summarize {sel}")
             return

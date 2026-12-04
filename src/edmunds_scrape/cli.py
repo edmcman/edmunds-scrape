@@ -22,6 +22,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--miles", type=int, default=10000)
     p.add_argument("--months", type=int, default=36)
     p.add_argument("--zip", dest="zip_code", default="17545")
+    p.add_argument("--tax-rate", type=float,
+                   help="override Edmunds' lease tax rate, which omits e.g. PA's 3%% lease tax (so use 0.09 there)")
     p.add_argument("--make-limit", type=int, default=12, help="max makes to scrape this run")
     p.add_argument("--min-year", type=int, default=2023)
     p.add_argument("--exclude-model", action="append", default=["Sprinter"])
@@ -56,6 +58,7 @@ def main():
         miles=args.miles,
         months=args.months,
         zip_code=args.zip_code,
+        tax_rate=args.tax_rate,
         make_limit=args.make_limit,
         min_year=args.min_year,
         exclude_models=frozenset(args.exclude_model),

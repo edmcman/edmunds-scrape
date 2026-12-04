@@ -17,6 +17,8 @@ JSON_TARGETS = ("calculate", "corepercent", "lease-terms", "incentives?", "lease
 NEGATIVE_TARGETS = ("lease-terms", "incentives?")
 # leasepayment is the only response we can't do without
 MANDATORY_TARGETS = ("leasepayment",)
+# Switching styles fires several leasepayment requests mixing old and new values; only the last is consistent
+QUIET_SECONDS = 3
 SELECT_APIS = {"make": "/makes/", "model": "/submodels/", "year": "/years", "style": "/styles/"}
 
 
@@ -37,10 +39,20 @@ class Captured:
     status: int
     target: str | None
     body: dict | None
+    query: dict[str, str]
+    at: float
 
 
 def json_target(url: str) -> str | None:
     return next((t for t in JSON_TARGETS if t in url), None)
+
+
+def lowercase_query(url: str) -> dict[str, str]:
+    return {k.lower(): v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(url).query).items()}
+
+
+def style_id(sel: Selection) -> str:
+    return sel.style.split("-")[1]
 
 
 class Session:
@@ -78,7 +90,7 @@ class Session:
                 body = r.json()
             except Exception as e:
                 log.debug(f"Could not read body of {r.url}: {e}")
-        self.traffic.append(Captured(r.url, r.status, target, body))
+        self.traffic.append(Captured(r.url, r.status, target, body, lowercase_query(r.url), time.monotonic()))
 
     def pause(self, mean: float = 7):
         # wait_for_timeout, unlike time.sleep, keeps dispatching response events
@@ -187,28 +199,31 @@ class Session:
     def _hit(self, target: str, failed: bool = False) -> bool:
         return any(target in r.url and (not failed or r.status >= 400) for r in self._fresh())
 
-    def received(self) -> bool:
-        return all(self._hit(t) for t in MANDATORY_TARGETS)
+    def _matching(self, sel: Selection, target: str) -> list[Captured]:
+        return [r for r in self._fresh()
+                if r.target == target and r.body is not None and r.query.get("styleid") == style_id(sel)]
+
+    def received(self, sel: Selection) -> bool:
+        quiet = all(time.monotonic() - r.at > QUIET_SECONDS for r in self._fresh() if r.target == "leasepayment")
+        return quiet and all(self._matching(sel, t) for t in MANDATORY_TARGETS)
 
     def rejected(self) -> bool:
         return any(self._hit(t, failed=True) for t in NEGATIVE_TARGETS)
 
-    def drain_json(self) -> dict:
-        found = {}
-        for r in self._fresh():
-            if r.body is None:
-                continue
-            msrp = urllib.parse.parse_qs(urllib.parse.urlparse(r.url).query)["msrp"][0] if r.target == "leasepayment" else None
-            found[r.target] = r.body | {"msrp": msrp} if msrp else r.body
+    def drain_json(self, sel: Selection | None = None) -> dict:
+        latest = {} if sel is None else {t: rs[-1] for t in JSON_TARGETS if (rs := self._matching(sel, t))}
         self.cursor = len(self.traffic)
-        return found
+        return {t: r.body | {"msrp": r.query["msrp"]} if t == "leasepayment" else r.body for t, r in latest.items()}
 
     def capture(self, sel: Selection) -> dict | None:
         """Wait for the lease responses for the currently selected style. None if Edmunds rejects it."""
 
         def attempt():
             self.screenshot("capture")
-            self.wait_until(self.received)
+            self.wait_until(lambda: self.received(sel), timeout=20)
+            price = self._matching(sel, "leasepayment")[-1].query["benchmarkprice"]
+            if float(price) != self.number("salesPrice"):
+                raise PlaywrightTimeout(f"leasepayment price {price} doesn't match the page's sales price")
             return True
 
         def recover(_):
@@ -223,4 +238,4 @@ class Session:
                 return False
             raise e
 
-        return self.drain_json() if retry(attempt, 5, Exception, recover, give_up) else None
+        return self.drain_json(sel) if retry(attempt, 5, Exception, recover, give_up) else None

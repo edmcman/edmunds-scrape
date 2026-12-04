@@ -24,3 +24,6 @@ so delete them to re-scrape. Output JSON keys match the original notebook's.
   inject navigator patches or add unusual launch flags; inconsistencies are what get flagged.
 - Run headed under `xvfb-run -a`. The browser profile persists in `out/.profile` so Akamai cookies carry over.
 - The CLI uses `chromium-browser`/`chromium` from PATH; otherwise run `uv run patchright install chromium`.
+- Edmunds' lease tax omits state lease taxes (e.g. PA's 3% on top of 6% sales tax); pass `--tax-rate 0.09` in PA.
+- Switching styles fires several `leasepayment` requests mixing the old and new style's values. `capture` only
+  accepts responses whose `styleId` matches, waits for them to go quiet, and checks the price against the page.

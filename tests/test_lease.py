@@ -19,9 +19,9 @@ def responses(terms):
     return {
         "leasepayment": {
             "msrp": "40000",
-            "monthlyPaymentWithTaxes": 530.0,
-            "monthlyPaymentDelta": 30.0,
             "fees": {"combinedFees": 1150, "acquisitionFee": 650},
+            "taxes": {"combinedSalesTax": 1200.0},
+            "totalLeaseCost": 20000.0,
         },
         "lease-terms": {"terms": terms},
     }
@@ -32,20 +32,25 @@ def params(months):
 
 
 def test_summarize_uses_closest_mileage():
-    s = summarize(responses({"7500": [params(24)], "10500": [params(36), params(39)]}), 38000, 1000, "Hyundai", 10000, "memo")
+    s = summarize(responses({"7500": [params(24)], "10500": [params(36), params(39)]}), 38000, 1000, "Hyundai", 10000, 0.09, "memo")
     assert set(s["allterms"]) == {36, 39}
     assert s["govfees"] == 500
-    assert s["monthlytaxpercent"] == pytest.approx(0.06)
+    assert s["monthlytaxpercent"] == pytest.approx(0.09)
     assert s["invoice"] is None
+
+
+def test_summarize_derives_edmunds_tax_rate():
+    s = summarize(responses({"10000": [params(36)]}), 38000, 1000, "Hyundai", 10000, None, "memo")
+    assert s["monthlytaxpercent"] == pytest.approx(0.06)
 
 
 def test_summarize_reads_invoice_from_calculate():
     r = responses({"10000": [params(36)]}) | {
         "calculate": {"results": {"tmv": {"totalWithOptions": {"baseInvoice": 37000, "baseMSRP": 40000.0}}}}
     }
-    assert summarize(r, 38000, 1000, "Hyundai", 10000, "memo")["invoice"] == 37000
+    assert summarize(r, 38000, 1000, "Hyundai", 10000, 0.09, "memo")["invoice"] == 37000
 
 
 @pytest.mark.parametrize("r", [{}, responses({})])
 def test_summarize_missing_data(r):
-    assert summarize(r, 38000, 1000, "Hyundai", 10000, "memo") is None
+    assert summarize(r, 38000, 1000, "Hyundai", 10000, 0.09, "memo") is None

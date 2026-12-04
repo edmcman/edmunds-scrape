@@ -47,12 +47,12 @@ def term(deal: Deal, months: int, rv: float, mf: float, acq_fee: float, memo: st
     }
 
 
-def summarize(responses: dict, selling_price: float, incentives: float, make: str, miles: int, memo: str) -> dict | None:
+def summarize(responses: dict, selling_price: float, incentives: float, make: str, miles: int, tax_rate: float | None,
+              memo: str) -> dict | None:
     if (lp := responses.get("leasepayment")) is None:
         log.warning(f"No leasepayment response for {memo}")
         return None
 
-    with_tax, tax = lp["monthlyPaymentWithTaxes"], lp["monthlyPaymentDelta"]
     msrp = float(lp["msrp"])
 
     match responses.get("calculate"):
@@ -76,7 +76,8 @@ def summarize(responses: dict, selling_price: float, incentives: float, make: st
         selling_price=selling_price,
         incentives=incentives,
         gov_fees=lp["fees"]["combinedFees"] - lp["fees"]["acquisitionFee"],
-        tax_rate=tax / (with_tax - tax),
+        # Edmunds taxes the whole lease up front; its payment delta also includes capitalized fees, so don't use that
+        tax_rate=lp["taxes"]["combinedSalesTax"] / lp["totalLeaseCost"] if tax_rate is None else tax_rate,
         miles=term_miles,
     )
     return {
