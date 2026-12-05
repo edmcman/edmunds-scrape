@@ -25,6 +25,9 @@ crashed or blocked run resumes where it left off. Output JSON keys match the ori
   inject navigator patches or add unusual launch flags; inconsistencies are what get flagged.
 - Run headed under `xvfb-run -a`. Each run uses a fresh temporary browser profile: a persisted profile whose
   cookies Akamai has flagged stays blocked even after the IP is fine (`--profile` reuses one deliberately).
+  The temporary profile lives in the output dir, not `/tmp`: snap Chromium gets a private, here RAM-backed, `/tmp`.
+- A long-lived tab accumulates network objects (renderer, driver and Python), so `scrape_make` opens a fresh
+  tab after each model.
 - The CLI uses `chromium-browser`/`chromium` from PATH; otherwise run `uv run patchright install chromium`.
 - Edmunds' lease tax omits state lease taxes (e.g. PA's 3% on top of 6% sales tax); pass `--tax-rate 0.09` in PA.
 - Switching styles fires several `leasepayment` requests mixing the old and new style's values. `capture` only

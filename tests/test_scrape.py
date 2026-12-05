@@ -23,6 +23,9 @@ class FakeSession:
         self.visited.append(sel.model)
         return None
 
+    def recycle(self):
+        pass
+
 
 def test_scrape_make_resumes_after_crash(tmp_path):
     config = Config(start=Selection(), out_dir=tmp_path)

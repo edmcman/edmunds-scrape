@@ -83,8 +83,9 @@ class Session:
         self.cursor = 0
         self.traffic: list[Captured] = []
         log.info("Launching browser")
-        # A fresh profile per run: once Akamai flags a profile's cookies, it stays blocked
-        self.tmp_profile = None if config.profile_dir else tempfile.TemporaryDirectory(prefix="edmunds-profile-")
+        # A fresh profile per run: once Akamai flags a profile's cookies, it stays blocked. Not in /tmp: snap Chromium
+        # gets a private /tmp (RAM-backed here), so profiles there leak and our cleanup never sees them
+        self.tmp_profile = None if config.profile_dir else tempfile.TemporaryDirectory(prefix=".profile-", dir=config.out_dir)
         self.pw = sync_playwright().start()
         # A persistent-context, headed, unmodified browser is what keeps Akamai's bot detection happy
         self.ctx = self.pw.chromium.launch_persistent_context(
@@ -171,7 +172,23 @@ class Session:
         self._click("xpath=//button[text()='Update']")
 
     def reload(self, sel: Selection | None = None):
-        self.page.reload()
+        try:
+            self.page.reload(wait_until="domcontentloaded")
+        except PlaywrightTimeout:
+            log.warning("Reload timed out; navigating to the calculator again")
+            self.page.goto(CALCULATOR_URL, wait_until="domcontentloaded")
+        self._ready(sel)
+
+    def recycle(self):
+        """Swap in a fresh tab: a long-lived page accumulates network objects in the renderer, the driver and here."""
+        old, self.page = self.page, self.ctx.new_page()
+        self.page.on("response", self._record)
+        old.close()
+        self.traffic, self.cursor = [], 0
+        self.page.goto(CALCULATOR_URL, wait_until="domcontentloaded")
+        self._ready()
+
+    def _ready(self, sel: Selection | None = None):
         self.settle()
         self.screenshot("reload")
         self.setup()
@@ -256,6 +273,8 @@ class Session:
 
     def drain_json(self, sel: Selection | None = None) -> dict:
         latest = {} if sel is None else {t: rs[-1] for t in JSON_TARGETS if (rs := self._matching(sel, t))}
+        # Keep only recent dropdown responses (for `electric`); everything else is consumed
+        self.traffic = [r for r in self.traffic if r.target is None and r.body is not None][-20:]
         self.cursor = len(self.traffic)
         return {t: r.body | {"msrp": r.query["msrp"]} if t == "leasepayment" else r.body for t, r in latest.items()}
 

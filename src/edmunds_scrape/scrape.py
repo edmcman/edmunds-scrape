@@ -42,6 +42,7 @@ def scrape_make(session: Session, config: Config, start: Selection, partial: Pat
         if is_model(sel):
             state["models"].append(sel.model)
             partial.write_text(json.dumps(state))
+            session.recycle()
 
     def visit(sel: Selection):
         if (responses := session.capture(sel)) is None:
