@@ -277,9 +277,9 @@ class Session:
             self.reload(sel)
 
         def give_up(e):
-            if self.rejected():
-                log.warning(f"Edmunds returned an error for {sel}, probably a site bug")
-                return False
-            raise e
+            # Blocks raise Blocked before getting here, so this is one style Edmunds won't price; don't kill the run
+            log.warning(f"Skipping {sel}: " + ("Edmunds returned an error" if self.rejected() else f"no usable lease data ({e})"))
+            self.drain_json()
+            return False
 
         return self.drain_json(sel) if retry(attempt, 5, Exception, recover, give_up) else None
