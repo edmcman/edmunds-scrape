@@ -21,6 +21,8 @@ NEGATIVE_TARGETS = ("lease-terms", "incentives?")
 MANDATORY_TARGETS = ("leasepayment",)
 # Switching styles fires several leasepayment requests mixing old and new values; only the last is consistent
 QUIET_SECONDS = 3
+# A fresh tab per model drew Akamai blocks within an hour; tab memory only matters over longer spans
+RECYCLE_SECONDS = 30 * 60
 SELECT_APIS = {"make": "/makes/", "model": "/submodels/", "year": "/years", "style": "/styles/"}
 YEARS_API = re.compile(r"/years/?(\?|$)")
 
@@ -71,6 +73,10 @@ def lowercase_query(url: str) -> dict[str, str]:
     return {k.lower(): v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(url).query).items()}
 
 
+def rss_mb() -> int:
+    return int(open("/proc/self/status").read().split("VmRSS:")[1].split()[0]) // 1024
+
+
 def style_id(sel: Selection) -> str:
     return sel.style.split("-")[1]
 
@@ -82,6 +88,7 @@ class Session:
         self.config = config
         self.cursor = 0
         self.traffic: list[Captured] = []
+        self.opened = time.monotonic()
         log.info("Launching browser")
         # A fresh profile per run: once Akamai flags a profile's cookies, it stays blocked. Not in /tmp: snap Chromium
         # gets a private /tmp (RAM-backed here), so profiles there leak and our cleanup never sees them
@@ -145,10 +152,19 @@ class Session:
                 raise PlaywrightTimeout(f"Timed out after {timeout}s")
             self.page.wait_for_timeout(250)
 
+    def _blocked(self, why: str):
+        self.screenshot("blocked")
+        raise Blocked(f"{why}; try again later")
+
     def settle(self):
         if "Access Denied" in self.page.title():
-            self.screenshot("blocked")
-            raise Blocked("Edmunds returned Access Denied; try again later")
+            self._blocked("Edmunds returned Access Denied")
+        try:
+            self._dropdown("make").wait_for(state="attached", timeout=45_000)
+        except PlaywrightTimeout:
+            # The 403 page now renders client-side, so the title check above can miss it
+            self._blocked("Edmunds returned Access Denied" if "Access Denied" in self.page.content()
+                          else "The calculator never rendered")
         self.pause(3)
         for _ in range(random.randint(2, 4)):
             self.page.mouse.wheel(0, random.randint(250, 600))
@@ -180,7 +196,12 @@ class Session:
         self._ready(sel)
 
     def recycle(self):
-        """Swap in a fresh tab: a long-lived page accumulates network objects in the renderer, the driver and here."""
+        """Swap in a fresh tab now and then: a long-lived page accumulates network objects in the renderer, the driver and here."""
+        log.info(f"Memory: rss={rss_mb()}MB driver_objects={len(self.page._impl_obj._connection._objects)} "
+                 f"traffic={len(self.traffic)} tab_age={(time.monotonic() - self.opened) / 60:.0f}min")
+        if time.monotonic() - self.opened < RECYCLE_SECONDS:
+            return
+        self.opened = time.monotonic()
         old, self.page = self.page, self.ctx.new_page()
         self.page.on("response", self._record)
         old.close()

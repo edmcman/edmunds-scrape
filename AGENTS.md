@@ -16,7 +16,7 @@ Leasehackr formula (`msrp / monthly_with_tax / 12`). `notebook/` is the Colab fr
 - `export.py` — `all_data.json`, `flat_data.json`, `flat_deals.csv`, `good_deals.csv`
 
 Output goes to `out/<Month-Year>/`. Per-make `<make>.json` files (`<make>_<model>....json` for restricted runs, `_ev` suffix with `--ev-only`) are checkpoints: existing ones are reused,
-so delete them to re-scrape. While a make is in progress, `<make>.partial.json` records finished models so a
+so delete them to re-scrape. While a make is in progress, `<make>.partial.json` records finished models and styles so a
 crashed or blocked run resumes where it left off. Output JSON keys match the original notebook's.
 
 ## Environment
@@ -27,7 +27,9 @@ crashed or blocked run resumes where it left off. Output JSON keys match the ori
   cookies Akamai has flagged stays blocked even after the IP is fine (`--profile` reuses one deliberately).
   The temporary profile lives in the output dir, not `/tmp`: snap Chromium gets a private, here RAM-backed, `/tmp`.
 - A long-lived tab accumulates network objects (renderer, driver and Python), so `scrape_make` opens a fresh
-  tab after each model.
+  tab between models once the current one is 30 minutes old (every model drew Akamai blocks within an hour).
+- Python is pinned to 3.14.10: 3.14.0–3.14.6 leak every patchright command's task through `asyncio.wait`
+  (python/cpython#152569), growing a long run by ~250MB/hour.
 - The CLI uses `chromium-browser`/`chromium` from PATH; otherwise run `uv run patchright install chromium`.
 - Edmunds' lease tax omits state lease taxes (e.g. PA's 3% on top of 6% sales tax); pass `--tax-rate 0.09` in PA.
 - Switching styles fires several `leasepayment` requests mixing the old and new style's values. `capture` only
